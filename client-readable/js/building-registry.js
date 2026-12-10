@@ -1,58 +1,166 @@
-import { c as e, d as t } from "./pass-BPbSD3Zj.js";
-var n = `cityrt.go`;
-function r() {
+// Building / scenario / room registry.
+// Manages registries of buildings, zones/scenarios, and rooms, plus
+// URL query-param state for starting games.
+
+import { hasPass as hasHostPass, checkScenario as checkScenario } from "./pass.js";
+
+const SESSION_GO_KEY = `cityrt.go`;
+const SESSION_PLAY_KEY = `cityrt.play`;
+
+/**
+ * Records a "go" timestamp in session storage (game started marker).
+ */
+function recordGoTimestamp() {
   try {
-    sessionStorage.setItem(n, String(Date.now()));
+    sessionStorage.setItem(SESSION_GO_KEY, String(Date.now()));
   } catch {}
 }
-var i = `cityrt.play`,
-  a = new Map(),
-  o = new Map(),
-  s = new Map();
-function c(e) {
-  return (a.set(e.id, e), e);
+
+// --- Registries ---
+
+const buildings = new Map();   // id -> building definition
+const scenarios = new Map();   // id -> scenario definition
+const rooms = new Map();       // id -> room definition
+
+/**
+ * Registers a building definition.
+ * @param {object} building - { id, ... }
+ * @returns {object} The same building object.
+ */
+function registerBuilding(building) {
+  buildings.set(building.id, building);
+  return building;
 }
-var l = () => [...a.values()],
-  u = (e) => a.get(e) || null;
-function d(e) {
-  return (o.set(e.id, e), e);
+
+/**
+ * Gets all registered buildings.
+ * @returns {object[]}
+ */
+function getAllBuildings() {
+  return [...buildings.values()];
 }
-var f = (e) => [...o.values()].filter((t) => !e || t.kind === e),
-  p = (e) => o.get(e) || null;
-function m(e) {
-  return (s.set(e.id, e), e);
+
+/**
+ * Gets a building by id.
+ * @param {string} id
+ * @returns {object | null}
+ */
+function getBuilding(id) {
+  return buildings.get(id) || null;
 }
-var h = () => [...s.values()].sort((e, t) => (e.order ?? 50) - (t.order ?? 50)),
-  g = null;
-function _() {
-  if (g) return g;
-  let n;
-  try {
-    n = new URLSearchParams(location.search);
-  } catch {
-    n = new URLSearchParams();
-  }
-  return (
-    (g = {
-      map: n.get(`map`) || null,
-      scenario: n.get(`scenario`) || null,
-      room: n.get(`room`) || null,
-      host: n.has(`host`),
-    }),
-    g.scenario && !t(g.scenario) && (g.scenario = null),
-    g.host && !e(`host`) && ((g.room = null), (g.host = !1)),
-    g
+
+/**
+ * Registers a scenario definition.
+ * @param {object} scenario - { id, kind?, order?, ... }
+ * @returns {object} The same scenario object.
+ */
+function registerScenario(scenario) {
+  scenarios.set(scenario.id, scenario);
+  return scenario;
+}
+
+/**
+ * Gets all scenarios, optionally filtered by kind, sorted by order.
+ * @param {string} [kind] - e.g. "residential"
+ * @returns {object[]}
+ */
+function getScenarios(kind) {
+  return [...scenarios.values()]
+    .filter((s) => !kind || s.kind === kind)
+    .sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
+}
+
+/**
+ * Gets a scenario by id.
+ * @param {string} id
+ * @returns {object | null}
+ */
+function getScenario(id) {
+  return scenarios.get(id) || null;
+}
+
+/**
+ * Registers a room definition.
+ * @param {object} room - { id, ... }
+ * @returns {object} The same room object.
+ */
+function registerRoom(room) {
+  rooms.set(room.id, room);
+  return room;
+}
+
+/**
+ * Gets all rooms sorted by order.
+ * @returns {object[]}
+ */
+function getAllRooms() {
+  return [...rooms.values()].sort(
+    (a, b) => (a.order ?? 50) - (b.order ?? 50)
   );
 }
-function v({
-  map: e = null,
-  scenario: t = null,
-  room: n = null,
-  host: i = !1,
-  found: a = null,
+
+// --- URL query state ---
+
+let parsedQuery = null;
+
+/**
+ * Parses and caches game-start query parameters from the URL.
+ * @returns {{map: string|null, scenario: string|null, room: string|null, host: boolean}}
+ */
+function getGameParams() {
+  if (parsedQuery) {
+    return parsedQuery;
+  }
+
+  let params;
+  try {
+    params = new URLSearchParams(location.search);
+  } catch {
+    params = new URLSearchParams();
+  }
+
+  parsedQuery = {
+    map: params.get(`map`) || null,
+    scenario: params.get(`scenario`) || null,
+    room: params.get(`room`) || null,
+    host: params.has(`host`),
+  };
+
+  // Validate scenario against pass system.
+  if (parsedQuery.scenario && !checkScenario(parsedQuery.scenario)) {
+    parsedQuery.scenario = null;
+  }
+
+  // Host requires host pass.
+  if (parsedQuery.host && !hasHostPass(`host`)) {
+    parsedQuery.room = null;
+    parsedQuery.host = false;
+  }
+
+  return parsedQuery;
+}
+
+/**
+ * Updates the browser URL with game-start parameters (new game, map, scenario,
+ * room, host, found town). Removes old game-related keys first.
+ * @param {object} opts
+ * @param {string|null} [opts.map]
+ * @param {string|null} [opts.scenario]
+ * @param {string|null} [opts.room]
+ * @param {boolean} [opts.host]
+ * @param {any} [opts.found]
+ */
+function setGameUrl({
+  map: mapId = null,
+  scenario: scenarioId = null,
+  room: roomId = null,
+  host: isHost = false,
+  found: foundTown = null,
 } = {}) {
-  let o = new URLSearchParams(location.search);
-  for (let e of [
+  const params = new URLSearchParams(location.search);
+
+  // Remove old game-related keys.
+  for (const key of [
     `load`,
     `map`,
     `scenario`,
@@ -61,29 +169,44 @@ function v({
     `newgame`,
     `found`,
     `tqtown`,
-  ])
-    o.delete(e);
-  (o.set(`new`, ``),
-    a && o.set(`found`, String(a)),
-    e && o.set(`map`, e),
-    t && o.set(`scenario`, t),
-    n && o.set(`room`, n),
-    i && o.set(`host`, ``),
-    r(),
-    (location.href =
-      location.pathname + `?` + o.toString().replace(/=(&|$)/g, `$1`)));
+  ]) {
+    params.delete(key);
+  }
+
+  // Set new values.
+  params.set(`new`, ``);
+  if (foundTown != null) {
+    params.set(`found`, String(foundTown));
+  }
+  if (mapId) {
+    params.set(`map`, mapId);
+  }
+  if (scenarioId) {
+    params.set(`scenario`, scenarioId);
+  }
+  if (roomId) {
+    params.set(`room`, roomId);
+  }
+  if (isHost) {
+    params.set(`host`, ``);
+  }
+
+  recordGoTimestamp();
+
+  // Clean up empty = values (e.g. "host=&" -> "&").
+  const query = params.toString().replace(/=(&|$)/g, `$1`);
+  location.href = `${location.pathname}?${query}`;
 }
+
 export {
-  m as a,
-  f as c,
-  i as d,
-  r as f,
-  c as i,
-  _ as l,
-  l as n,
-  d as o,
-  h as r,
-  p as s,
-  u as t,
-  v as u,
+  registerBuilding as registerBuilding,
+  getScenarios as getScenarios,
+  getScenario as getScenario,
+  getGameParams as getGameParams,
+  registerRoom as registerRoom,
+  setGameUrl as setGameUrl,
+  getBuilding as getBuilding,
+  getAllBuildings as getAllBuildings,
+  registerScenario as registerScenario,
+  getAllRooms as getAllRooms,
 };
